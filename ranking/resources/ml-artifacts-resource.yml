@@ -1,0 +1,25 @@
+# UC schema, registered model, and MLflow experiment.
+# The bundle owns these containers; training fills the model with versions.
+resources:
+  schemas:
+    ranking:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: Retailer-product ranking project.
+
+  registered_models:
+    ranker:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.ranking.name}
+      name: ${var.model_name}
+      comment: >-
+        Retailer-product ranking model (LightGBM LambdaRank). Versions are trained on
+        external compute and registered here. The deployment job gates each new version:
+        evaluate vs @champion, approve, then roll out as @challenger at rollout_pct.
+      grants:
+        - principal: account users
+          privileges: [EXECUTE]
+
+  experiments:
+    ranker_experiment:
+      name: ${var.experiment_name}

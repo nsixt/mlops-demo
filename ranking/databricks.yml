@@ -1,0 +1,53 @@
+# Ranking MLOps bundle: one project, promoted across two workspaces.
+#   PR            -> deploy to staging + sandbox integration test (CI)
+#   merge main    -> deploy to staging (CI)
+#   merge release -> deploy to prod (CI)
+# Layout follows databricks/mlops-stacks. Training runs on external compute;
+# this bundle owns the Databricks side: UC schema, model, experiment, and jobs.
+bundle:
+  name: ranking
+
+# Everyone can view jobs, experiment, and bundle files in every environment.
+permissions:
+  - level: CAN_VIEW
+    group_name: users
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: UC catalog in this environment's workspace.
+  schema:
+    description: UC schema for data and models.
+    default: mlops_ranking
+  model_name:
+    description: UC registered model (short name).
+    default: ranker
+  experiment_name:
+    description: MLflow experiment that training logs to.
+    default: /Shared/mlops_ranking_experiment
+  rollout_pct:
+    description: Traffic share for a newly approved challenger.
+    default: "10"
+
+targets:
+  staging:
+    default: true
+    workspace:
+      host: https://<staging-workspace-host>
+    variables:
+      catalog: <staging-catalog>
+
+  prod:
+    mode: production
+    workspace:
+      host: https://<prod-workspace-host>
+      # One copy per deploying identity; in CI that is the prod service principal.
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: <prod-catalog>
+    # Jobs run as the deploying identity. CI deploys as the prod service principal,
+    # so prod jobs never run as a person. Pin it explicitly with run_as if desired:
+    # run_as:
+    #   service_principal_name: <prod-sp-application-id>

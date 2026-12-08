@@ -1,0 +1,7 @@
+# Unit tests + external training. Job tasks get mlflow/lightgbm from the serverless environment.
+numpy
+pandas
+pytest
+mlflow[databricks]>=3.4
+lightgbm>=4.0
+databricks-connect>=17.0

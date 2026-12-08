@@ -1,0 +1,107 @@
+# All jobs for the ranking project. Serverless; Python deps come from one shared environment.
+resources:
+  jobs:
+    # Builds the synthetic retailer-product interaction table.
+    data_job:
+      name: ranking-data
+      environments: &environments
+        - environment_key: default
+          spec:
+            environment_version: "3"
+            dependencies:
+              - mlflow>=3.4
+              - lightgbm>=4.0
+      tasks:
+        - task_key: build_dataset
+          environment_key: default
+          spark_python_task:
+            python_file: ../feature_engineering/data.py
+            parameters: [--catalog, "${var.catalog}", --schema, "${resources.schemas.ranking.name}"]
+
+    # MLflow 3 deployment job. Fires automatically on each new version of the model
+    # (CI links it after every deploy). Requirements: job-level model_name + model_version,
+    # an approval task named Approval*, no retries on it, one run at a time.
+    deployment_job:
+      name: ranking-deployment
+      max_concurrent_runs: 1
+      environments: *environments
+      parameters:
+        - {name: model_name, default: ""}
+        - {name: model_version, default: ""}
+        - {name: rollout_pct, default: "${var.rollout_pct}"}
+      tasks:
+        - task_key: evaluation
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, evaluate, --model-name, "{{job.parameters.model_name}}",
+                         --model-version, "{{job.parameters.model_version}}",
+                         --table, "${var.catalog}.${resources.schemas.ranking.name}.retailer_product_interactions",
+                         --src-dir, "${workspace.file_path}/training"]
+        - task_key: Approval_Check
+          depends_on: [{task_key: evaluation}]
+          max_retries: 0
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, approve, --model-name, "{{job.parameters.model_name}}",
+                         --model-version, "{{job.parameters.model_version}}"]
+        - task_key: deployment
+          depends_on: [{task_key: Approval_Check}]
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, deploy, --model-name, "{{job.parameters.model_name}}",
+                         --model-version, "{{job.parameters.model_version}}",
+                         --rollout-pct, "{{job.parameters.rollout_pct}}"]
+
+    # Live rollback: drop @challenger, rollout_pct=0, all traffic back on @champion.
+    rollback_job:
+      name: ranking-rollback
+      environments: *environments
+      tasks:
+        - task_key: rollback
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, rollback, --model-name,
+                         "${var.catalog}.${resources.schemas.ranking.name}.${resources.registered_models.ranker.name}"]
+
+    # Sandbox integration test, run by CI on every PR in staging.
+    # Exercises the real promotion path on a small sample, against a separate CI model
+    # so test versions never touch the real model's aliases.
+    integration_test_job:
+      name: ranking-integration-test
+      environments: *environments
+      parameters:
+        - {name: ci_model, default: "${var.catalog}.${resources.schemas.ranking.name}.${var.model_name}_ci"}
+      tasks:
+        - task_key: build_dataset
+          environment_key: default
+          spark_python_task:
+            python_file: ../feature_engineering/data.py
+            parameters: [--catalog, "${var.catalog}", --schema, "${resources.schemas.ranking.name}",
+                         --n-retailers, "300"]
+        - task_key: train_sample
+          depends_on: [{task_key: build_dataset}]
+          environment_key: default
+          spark_python_task:
+            python_file: ../training/train.py
+            parameters: [--table, "${var.catalog}.${resources.schemas.ranking.name}.retailer_product_interactions",
+                         --model-name, "{{job.parameters.ci_model}}",
+                         --experiment, "${resources.experiments.ranker_experiment.name}",
+                         --sample, --pre-approve]
+        - task_key: run_deployment_job
+          depends_on: [{task_key: train_sample}]
+          run_job_task:
+            job_id: ${resources.jobs.deployment_job.id}
+            job_parameters:
+              model_name: "{{job.parameters.ci_model}}"
+              model_version: latest
+        - task_key: verify_rollout
+          depends_on: [{task_key: run_deployment_job}]
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, verify, --model-name, "{{job.parameters.ci_model}}",
+                         --model-version, latest]

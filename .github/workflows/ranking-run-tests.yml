@@ -1,0 +1,59 @@
+# PR: unit tests, then deploy to staging and run the sandbox integration test there.
+name: Unit and integration tests for ranking
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["ranking/**", ".github/workflows/ranking-run-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # allows GitHub OIDC tokens (used when no client secret is set)
+  contents: read
+
+defaults:
+  run:
+    working-directory: ranking
+
+concurrency: ranking-staging-bundle
+
+jobs:
+  unit_tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install numpy pandas pytest "mlflow>=3.4" lightgbm
+      - run: pytest -q tests
+
+  integration_test:
+    needs: unit_tests
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      # OAuth M2M with the SP secret; switches to GitHub OIDC if the secret is removed
+      # (requires a federation policy on the SP, set by a Databricks account admin).
+      DATABRICKS_AUTH_TYPE: ${{ secrets.DATABRICKS_CLIENT_SECRET != '' && 'oauth-m2m' || 'github-oidc' }}
+      MLFLOW_TRACKING_URI: databricks
+      TARGET: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Deploy bundle to staging
+        run: databricks bundle deploy -t staging
+      - name: Link UC model to deployment job
+        # The bundle cannot set a model's deployment job, so connect them after every deploy.
+        run: |
+          pip install -q "mlflow[databricks]>=3.4"
+          SUMMARY=$(databricks bundle summary -t "$TARGET" -o json)
+          python deployment/model_deployment/deployment.py --step link \
+            --model-name "$(echo "$SUMMARY" | jq -r .resources.registered_models.ranker.id)" \
+            --deployment-job-id "$(echo "$SUMMARY" | jq -r .resources.jobs.deployment_job.id)"
+      - name: Run sandbox integration test in staging
+        run: databricks bundle run integration_test_job -t staging
