@@ -37,6 +37,14 @@ variables:
 #           (the workflow passes the catalog as BUNDLE_VAR_catalog)
 #   Laptop: -p <profile> sets the host; --var catalog=<catalog> sets the catalog
 targets:
+  # Personal sandbox: anyone (or a coding agent) deploys from a laptop with their own identity.
+  # Development mode prefixes every resource per user ("[dev <user>]" jobs and experiment,
+  # "dev_<user>_" UC schema and model), so a dev deploy never collides with staging in the
+  # same catalog. Dev is never promoted: changes still go PR -> staging -> release -> prod.
+  #   databricks bundle deploy -t dev -p <profile> --var catalog=<catalog>
+  dev:
+    mode: development
+
   # Every PR (sandbox test) and every merge to main.
   staging:
     default: true
