@@ -44,8 +44,8 @@ Anything that reads the model from UC (a backend, an external inference app) see
 
 | Event | Workflow | What happens | Where |
 |---|---|---|---|
-| PR to `main` | `ranking-run-tests.yml` | unit tests, deploy the `test` target, **sandbox integration test** | staging workspace, `test` target |
-| PR to `main` | `ranking-bundle-ci.yml` | validate bundle config for `test` and `staging` | staging workspace |
+| PR to `main` | `ranking-run-tests.yml` | unit tests, deploy bundle, **sandbox integration test** | staging |
+| PR to `main` | `ranking-bundle-ci.yml` | validate bundle config | staging |
 | merge to `main` | `ranking-bundle-cd-staging.yml` | deploy bundle | staging |
 | merge `main` into `release` | `ranking-bundle-cd-prod.yml` | deploy bundle | prod |
 | new model version in UC | (Databricks) | deployment job: evaluate, wait for approval, set `@challenger` at `rollout_pct` | that env |
@@ -56,17 +56,19 @@ trained and gated inside each environment.
 The **sandbox integration test** runs the real promotion path on a small sample: build dataset,
 train, run the deployment job, verify an alias was set. It uses a separate model (`ranker_ci`)
 so test versions never touch the real model's aliases.
+With two targets, a PR deploys straight to staging; staging runs the PR's code until the
+next merge to `main` redeploys it.
 
 ## 3. Repo layout
 
 ```
 .github/workflows/
-  ranking-run-tests.yml          PR: unit tests + sandbox integration test (test target)
-  ranking-bundle-ci.yml          PR: validate bundle for test and staging
+  ranking-run-tests.yml          PR: unit tests + sandbox integration test in staging
+  ranking-bundle-ci.yml          PR: validate bundle for staging
   ranking-bundle-cd-staging.yml  push to main: deploy staging
   ranking-bundle-cd-prod.yml     push to release: deploy prod
 ranking/
-  databricks.yml                 bundle definition: variables + targets (test, staging, prod)
+  databricks.yml                 bundle definition: variables + targets (staging, prod)
   resources/
     ml-artifacts-resource.yml    UC schema, UC registered model (description, grants), MLflow experiment
     model-workflow-resource.yml  data_job, deployment_job, promote_job, rollback_job, integration_test_job
@@ -226,7 +228,7 @@ deployments. For personal experiments, add a `dev` target with `mode: developmen
 ## 8. Demo script
 
 1. **Code promotion.** Open a small PR (for example, change the model description). Show the
-   checks: tests, validation, `test` deploy, sandbox test. Merge; show the staging deploy.
+   checks: tests, validation, staging deploy, sandbox test. Merge; show the staging deploy.
    Then the `main` -> `release` PR; merge; show the prod deploy.
 2. **Tracking from external compute** (stand-in for Anyscale):
    ```bash
@@ -278,7 +280,6 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
 ## 11. Cleanup
 ```bash
 cd ranking
-databricks bundle destroy -t test    -p mlops-staging --var catalog=<staging-catalog>
 databricks bundle destroy -t staging -p mlops-staging --var catalog=<staging-catalog>
 databricks bundle destroy -t prod    -p mlops-prod    --var catalog=<prod-catalog>
 ```

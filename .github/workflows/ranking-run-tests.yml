@@ -1,5 +1,4 @@
-# PR: unit tests, then deploy the `test` target (staging workspace, separate schema)
-# and run the sandbox integration test there. Real staging is untouched until merge.
+# PR: unit tests, then deploy to staging and run the sandbox integration test there.
 name: Unit and integration tests for ranking
 
 on:
@@ -16,7 +15,7 @@ defaults:
   run:
     working-directory: ranking
 
-concurrency: ranking-test-bundle
+concurrency: ranking-staging-bundle
 
 jobs:
   unit_tests:
@@ -41,14 +40,14 @@ jobs:
       # (requires a federation policy on the SP, set by a Databricks account admin).
       DATABRICKS_AUTH_TYPE: ${{ secrets.DATABRICKS_CLIENT_SECRET != '' && 'oauth-m2m' || 'github-oidc' }}
       MLFLOW_TRACKING_URI: databricks
-      TARGET: test
+      TARGET: staging
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Deploy bundle to test target
-        run: databricks bundle deploy -t test
+      - name: Deploy bundle to staging
+        run: databricks bundle deploy -t staging
       - name: Link UC model to deployment job
         # The bundle cannot set a model's deployment job, so connect them after every deploy.
         run: |
@@ -57,5 +56,5 @@ jobs:
           python deployment/model_deployment/deployment.py --step link \
             --model-name "$(echo "$SUMMARY" | jq -r .resources.registered_models.ranker.id)" \
             --deployment-job-id "$(echo "$SUMMARY" | jq -r .resources.jobs.deployment_job.id)"
-      - name: Run sandbox integration test
-        run: databricks bundle run integration_test_job -t test
+      - name: Run sandbox integration test in staging
+        run: databricks bundle run integration_test_job -t staging

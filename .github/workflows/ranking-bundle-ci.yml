@@ -1,4 +1,4 @@
-# PR: validate the bundle config for test and staging before anything merges.
+# PR: validate the bundle config for staging before anything merges.
 name: Bundle validation for ranking
 
 on:
@@ -31,7 +31,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
-      - name: Validate bundle for test
-        run: databricks bundle validate -t test
       - name: Validate bundle for staging
         run: databricks bundle validate -t staging
