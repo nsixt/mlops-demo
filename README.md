@@ -1,4 +1,4 @@
-# Ranking MLOps: code promotion with Databricks Asset Bundles
+# Ranking MLOps: code promotion with Declarative Automation Bundles
 
 One bundle-defined ML project, promoted from **staging** to **prod** across two Databricks
 workspaces by GitHub Actions. Layout follows [databricks/mlops-stacks](https://github.com/databricks/mlops-stacks).
