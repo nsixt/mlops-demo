@@ -55,6 +55,18 @@ resources:
                          --model-version, "{{job.parameters.model_version}}",
                          --rollout-pct, "{{job.parameters.rollout_pct}}"]
 
+    # Finish the rollout: @challenger becomes @champion, rollout_pct=0.
+    promote_job:
+      name: ranking-promote
+      environments: *environments
+      tasks:
+        - task_key: promote
+          environment_key: default
+          spark_python_task:
+            python_file: ../deployment/model_deployment/deployment.py
+            parameters: [--step, promote, --model-name,
+                         "${var.catalog}.${resources.schemas.ranking.name}.${resources.registered_models.ranker.name}"]
+
     # Live rollback: drop @challenger, rollout_pct=0, all traffic back on @champion.
     rollback_job:
       name: ranking-rollback

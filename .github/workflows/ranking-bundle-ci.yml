@@ -1,4 +1,4 @@
-# PR: validate the bundle config for staging before anything merges.
+# PR: validate the bundle config for test and staging before anything merges.
 name: Bundle validation for ranking
 
 on:
@@ -22,6 +22,7 @@ jobs:
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       # OAuth M2M with the SP secret; switches to GitHub OIDC if the secret is removed
       # (requires a federation policy on the SP, set by a Databricks account admin).
@@ -30,5 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
+      - name: Validate bundle for test
+        run: databricks bundle validate -t test
       - name: Validate bundle for staging
         run: databricks bundle validate -t staging

@@ -28,7 +28,7 @@ The bundle owns everything on the Databricks side.
  │  PR / main / release         │─────────▶│  UC schema  mlops_ranking                     │
  │  Actions: tests + bundle CLI │          │  UC model   mlops_ranking.ranker              │
  └──────────────────────────────┘          │  MLflow experiment /Shared/mlops_ranking_...  │
- ┌──────────────────────────────┐  MLflow  │  Jobs: data, deployment (gate), rollback,     │
+ ┌──────────────────────────────┐  MLflow  │  Jobs: data, deployment, promote, rollback,   │
  │ Training (laptop/Anyscale)   │─────────▶│        integration test                       │
  │  training/train.py           │  + UC    │                                               │
  │  MLFLOW_TRACKING_URI=databricks         │  New model version ──▶ deployment job:        │
@@ -44,8 +44,8 @@ Anything that reads the model from UC (a backend, an external inference app) see
 
 | Event | Workflow | What happens | Where |
 |---|---|---|---|
-| PR to `main` | `ranking-run-tests.yml` | unit tests, deploy bundle, **sandbox integration test** | staging |
-| PR to `main` | `ranking-bundle-ci.yml` | validate bundle config | staging |
+| PR to `main` | `ranking-run-tests.yml` | unit tests, deploy the `test` target, **sandbox integration test** | staging workspace, `test` target |
+| PR to `main` | `ranking-bundle-ci.yml` | validate bundle config for `test` and `staging` | staging workspace |
 | merge to `main` | `ranking-bundle-cd-staging.yml` | deploy bundle | staging |
 | merge `main` into `release` | `ranking-bundle-cd-prod.yml` | deploy bundle | prod |
 | new model version in UC | (Databricks) | deployment job: evaluate, wait for approval, set `@challenger` at `rollout_pct` | that env |
@@ -61,20 +61,20 @@ so test versions never touch the real model's aliases.
 
 ```
 .github/workflows/
-  ranking-run-tests.yml          PR: unit tests + sandbox integration test in staging
-  ranking-bundle-ci.yml          PR: validate bundle for staging
+  ranking-run-tests.yml          PR: unit tests + sandbox integration test (test target)
+  ranking-bundle-ci.yml          PR: validate bundle for test and staging
   ranking-bundle-cd-staging.yml  push to main: deploy staging
   ranking-bundle-cd-prod.yml     push to release: deploy prod
 ranking/
-  databricks.yml                 bundle definition: variables + targets (staging, prod)
+  databricks.yml                 bundle definition: variables + targets (test, staging, prod)
   resources/
     ml-artifacts-resource.yml    UC schema, UC registered model (description, grants), MLflow experiment
-    model-workflow-resource.yml  data_job, deployment_job, rollback_job, integration_test_job
+    model-workflow-resource.yml  data_job, deployment_job, promote_job, rollback_job, integration_test_job
   feature_engineering/data.py    synthetic retailer-product interactions -> UC table
   training/train.py              LightGBM LambdaRank + MLflow tracking; runs externally or as a job
   deployment/model_deployment/deployment.py
                                  promotion gate, one --step per task:
-                                 evaluate | approve | deploy | rollback | verify | link
+                                 evaluate | approve | deploy | promote | rollback | verify | link
   tests/test_ranking.py          unit tests, run on every PR (no Databricks needed)
   requirements.txt               deps for tests + external training
 ```
@@ -107,8 +107,9 @@ databricks auth login --host https://<staging-host> --profile mlops-staging
 databricks catalogs list -p mlops-staging     # pick the catalog to use
 ```
 
-**5.2 Point the bundle at staging.** In `ranking/databricks.yml`, under `targets.staging`, set
-`workspace.host` and `variables.catalog`. Commit to `main` (Actions is still off, nothing runs).
+**5.2 No config edits needed.** `databricks.yml` holds no workspace hosts or catalogs. CI reads
+them from the GitHub environment (5.5). On a laptop, `-p <profile>` sets the host and
+`--var catalog=<catalog>` sets the catalog.
 
 **5.3 Create the staging CI service principal**
 ```bash
@@ -134,6 +135,7 @@ The SP will own everything CI deploys, and jobs run as the SP, not a person.
 gh api -X PUT repos/$R/environments/staging
 gh variable set DATABRICKS_HOST          --env staging -R $R --body https://<staging-host>
 gh variable set DATABRICKS_CLIENT_ID     --env staging -R $R --body <APP_ID>
+gh variable set DATABRICKS_CATALOG       --env staging -R $R --body <staging-catalog>
 gh secret   set DATABRICKS_CLIENT_SECRET --env staging -R $R --body <secret>
 ```
 
@@ -146,7 +148,7 @@ gh run watch -R $R
 
 **5.7 Seed staging data (once)**
 ```bash
-cd ranking && databricks bundle run data_job -t staging -p mlops-staging
+cd ranking && databricks bundle run data_job -t staging -p mlops-staging --var catalog=<staging-catalog>
 ```
 
 **5.8 Test the PR flow**
@@ -168,12 +170,11 @@ Staging is done when the PR checks are green and the merge deploy succeeds.
 ```bash
 databricks auth login --host https://<prod-host> --profile mlops-prod
 ```
-`targets.prod` in `databricks.yml` should already point at this host and catalog.
 
 **6.2 Remove any manual prod deployment.** If someone deployed prod from a laptop while testing,
 destroy it first so the CI service principal can create and own everything:
 ```bash
-cd ranking && databricks bundle destroy -t prod -p mlops-prod
+cd ranking && databricks bundle destroy -t prod -p mlops-prod --var catalog=<prod-catalog>
 ```
 
 **6.3 Create the prod CI service principal and permissions:** repeat 5.3 and 5.4 with `P=mlops-prod`.
@@ -192,7 +193,7 @@ gh run watch -R $R
 
 **6.6 Seed prod data (once)**
 ```bash
-cd ranking && databricks bundle run data_job -t prod -p mlops-prod
+cd ranking && databricks bundle run data_job -t prod -p mlops-prod --var catalog=<prod-catalog>
 ```
 
 **6.7 Protect `release` (recommended)**
@@ -225,7 +226,7 @@ deployments. For personal experiments, add a `dev` target with `mode: developmen
 ## 8. Demo script
 
 1. **Code promotion.** Open a small PR (for example, change the model description). Show the
-   checks: tests, validation, staging deploy, sandbox test. Merge; show the staging deploy.
+   checks: tests, validation, `test` deploy, sandbox test. Merge; show the staging deploy.
    Then the `main` -> `release` PR; merge; show the prod deploy.
 2. **Tracking from external compute** (stand-in for Anyscale):
    ```bash
@@ -241,8 +242,14 @@ deployments. For personal experiments, add a `dev` target with `mode: developmen
 3. **Promotion gate.** The new version starts `ranking-deployment` automatically. It stops at
    `Approval_Check`. Click **Approve** on the model version page; the run resumes and sets
    `@challenger` + `rollout_pct=10`. (The first version ever becomes `@champion`.)
-4. **Rollback.** `databricks bundle run rollback_job -t prod -p mlops-prod`, then show the alias
-   is gone and `rollout_pct=0`.
+4. **Promote or roll back.** Either finish the rollout or undo it:
+   ```bash
+   cd ranking; V="--var catalog=<prod catalog>"
+   databricks bundle run promote_job  -t prod -p mlops-prod $V   # @challenger -> @champion, rollout_pct=0
+   databricks bundle run rollback_job -t prod -p mlops-prod $V   # drop @challenger, rollout_pct=0
+   ```
+5. **Lineage.** Show the UC lineage tab on a version trained by a Databricks job (for example a
+   `ranker_ci` version from the sandbox test). See the lineage note in section 10.
 
 ## 9. Swapping in real project code
 
@@ -256,9 +263,9 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
 
 ## 10. Known limitations and gotchas
 
-- **UC lineage from external training.** Table-to-model lineage is recorded automatically when
-  training reads data on Databricks compute. From external compute, the run still logs the table
-  name and Delta version (dataset input + tags), but the UC lineage graph doesn't show it.
+- **UC lineage from external training.** In testing, model versions trained in a Databricks job
+  showed table-to-model lineage in UC; versions trained from a laptop did not. Laptop runs still
+  log each table and its Delta version on the run (dataset input + tags).
 - **OIDC on sandbox workspaces.** Federation policies need account admin; use the SP secret.
 - **Deployment job link.** The bundle can't set a model's deployment job, so each deploy
   workflow runs `deployment.py --step link` afterwards.
@@ -271,7 +278,8 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
 ## 11. Cleanup
 ```bash
 cd ranking
-databricks bundle destroy -t staging -p mlops-staging
-databricks bundle destroy -t prod    -p mlops-prod
+databricks bundle destroy -t test    -p mlops-staging --var catalog=<staging-catalog>
+databricks bundle destroy -t staging -p mlops-staging --var catalog=<staging-catalog>
+databricks bundle destroy -t prod    -p mlops-prod    --var catalog=<prod-catalog>
 ```
 Then delete the service principals and the GitHub environments.

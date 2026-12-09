@@ -1,4 +1,5 @@
-# PR: unit tests, then deploy to staging and run the sandbox integration test there.
+# PR: unit tests, then deploy the `test` target (staging workspace, separate schema)
+# and run the sandbox integration test there. Real staging is untouched until merge.
 name: Unit and integration tests for ranking
 
 on:
@@ -15,7 +16,7 @@ defaults:
   run:
     working-directory: ranking
 
-concurrency: ranking-staging-bundle
+concurrency: ranking-test-bundle
 
 jobs:
   unit_tests:
@@ -34,19 +35,20 @@ jobs:
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       # OAuth M2M with the SP secret; switches to GitHub OIDC if the secret is removed
       # (requires a federation policy on the SP, set by a Databricks account admin).
       DATABRICKS_AUTH_TYPE: ${{ secrets.DATABRICKS_CLIENT_SECRET != '' && 'oauth-m2m' || 'github-oidc' }}
       MLFLOW_TRACKING_URI: databricks
-      TARGET: staging
+      TARGET: test
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Deploy bundle to staging
-        run: databricks bundle deploy -t staging
+      - name: Deploy bundle to test target
+        run: databricks bundle deploy -t test
       - name: Link UC model to deployment job
         # The bundle cannot set a model's deployment job, so connect them after every deploy.
         run: |
@@ -55,5 +57,5 @@ jobs:
           python deployment/model_deployment/deployment.py --step link \
             --model-name "$(echo "$SUMMARY" | jq -r .resources.registered_models.ranker.id)" \
             --deployment-job-id "$(echo "$SUMMARY" | jq -r .resources.jobs.deployment_job.id)"
-      - name: Run sandbox integration test in staging
-        run: databricks bundle run integration_test_job -t staging
+      - name: Run sandbox integration test
+        run: databricks bundle run integration_test_job -t test

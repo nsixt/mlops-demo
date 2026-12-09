@@ -3,6 +3,7 @@
   evaluate  new version vs @champion on the holdout; fail if worse
   approve   fail until the version has tag Approval_Check=Approved (the Approve button in UC)
   deploy    first version -> @champion; later versions -> @challenger at rollout_pct
+  promote   @challenger becomes @champion, rollout_pct=0 (rollout complete)
   rollback  drop @challenger, rollout_pct=0 (all traffic back on @champion)
   verify    CI check that a version is on @champion or @challenger
   link      connect the model to the deployment job (CI runs this after each deploy,
@@ -83,6 +84,20 @@ def main(a):
             client.set_registered_model_tag(name, "rollout_pct", str(a.rollout_pct))
             print(f"v{version} -> @challenger at {a.rollout_pct}%")
 
+    elif a.step == "promote":
+        v = alias_version(client, name, "challenger")
+        if not v:
+            raise SystemExit(f"{name} has no @challenger to promote.")
+        old = alias_version(client, name, "champion")
+        if old:
+            client.set_model_version_tag(name, old, "rollout_status", "retired")
+            client.set_registered_model_tag(name, "previous_champion", old)
+        client.set_registered_model_alias(name, "champion", v)
+        client.delete_registered_model_alias(name, "challenger")
+        client.set_registered_model_tag(name, "rollout_pct", "0")
+        client.set_model_version_tag(name, v, "rollout_status", "champion")
+        print(f"v{v} -> @champion (was v{old}); rollout complete")
+
     elif a.step == "rollback":
         client.set_registered_model_tag(name, "rollout_pct", "0")
         v = alias_version(client, name, "challenger")
@@ -104,7 +119,7 @@ def main(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--step", required=True, choices=["evaluate", "approve", "deploy", "rollback", "verify", "link"])
+    p.add_argument("--step", required=True, choices=["evaluate", "approve", "deploy", "promote", "rollback", "verify", "link"])
     p.add_argument("--model-name", required=True)
     p.add_argument("--model-version")
     p.add_argument("--table")
