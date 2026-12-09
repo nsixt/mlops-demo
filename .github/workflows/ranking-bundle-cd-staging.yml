@@ -19,7 +19,7 @@ concurrency: ranking-staging-bundle
 
 jobs:
   staging:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     environment: staging
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}

@@ -19,7 +19,7 @@ concurrency: ranking-staging-bundle
 
 jobs:
   unit_tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,7 +29,7 @@ jobs:
 
   integration_test:
     needs: unit_tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     environment: staging
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}

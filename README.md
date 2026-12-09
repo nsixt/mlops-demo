@@ -269,6 +269,11 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
   showed table-to-model lineage in UC; versions trained from a laptop did not. Laptop runs still
   log each table and its Delta version on the run (dataset input + tags).
 - **OIDC on sandbox workspaces.** Federation policies need account admin; use the SP secret.
+- **Workspaces with an IP access list** reject GitHub-hosted runners ("Source IP address ... is
+  blocked by Databricks IP ACL"). Register a self-hosted runner on an allowed network and set the
+  repo variable `RUNNER` to its label (`gh variable set RUNNER -R $R --body <label>`). Every
+  workflow uses `runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}`. Only do this on a private repo,
+  because a self-hosted runner on a public repo can run code from fork PRs.
 - **Deployment job link.** The bundle can't set a model's deployment job, so each deploy
   workflow runs `deployment.py --step link` afterwards.
 - **Approval** is a job task named `Approval_Check` that fails until the version is approved;
