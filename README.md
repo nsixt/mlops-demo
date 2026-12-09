@@ -223,7 +223,15 @@ The workflows switch to `github-oidc` automatically and CI stores no credentials
 3. Release: PR from `main` to `release`, merge. Prod deploys.
 
 Never `bundle deploy` to staging or prod from a laptop: CI's service principal owns those
-deployments. For personal experiments, add a `dev` target with `mode: development`.
+deployments. For personal experiments (or a coding agent), use the `dev` target. It deploys
+with your own identity, and development mode prefixes every resource per user, so it never
+collides with staging in the same catalog:
+```bash
+cd ranking
+databricks bundle deploy -t dev -p <profile> --var catalog=<catalog>
+databricks bundle run data_job -t dev -p <profile> --var catalog=<catalog>
+# then link the dev model to the dev deployment job, as the CI workflows do (deployment.py --step link)
+```
 
 ## 8. Demo script
 
@@ -273,7 +281,11 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
   workflow runs `deployment.py --step link` afterwards.
 - **Approval** is a job task named `Approval_Check` that fails until the version is approved;
   clicking **Approve** tags the version and repairs the run. Approvers need `APPLY TAG` on the
-  model and `CAN MANAGE RUN` on the job (workspace admins have both).
+  model and `CAN MANAGE RUN` on the job (workspace admins have both). The platform retries
+  `Approval_Check` once a few seconds after it first fails, so the run only stays waiting for
+  approval after that retry fails too. If you approve from a script instead of the button, set
+  the tag, then repair with `latest_repair_id` and the original `job_parameters`. A repair
+  without them loses `model_name` and fails with "Bad model name".
 - **`bundle validate --strict`** flags undeclared workspace folder permissions; CI runs `validate`.
 - **Serverless Python tasks** don't define `__file__`; `deployment.py` receives `--src-dir`.
 
