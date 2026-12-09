@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@main
       - uses: actions/setup-python@v5
+        # Self-hosted runners bring their own Python 3.12 on PATH (see README section 10).
+        if: ${{ !vars.RUNNER }}
         with: {python-version: "3.12"}
       - name: Validate bundle for prod
         run: databricks bundle validate -t prod

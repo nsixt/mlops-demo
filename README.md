@@ -273,7 +273,10 @@ add them to `environments` in `model-workflow-resource.yml` and to `requirements
   blocked by Databricks IP ACL"). Register a self-hosted runner on an allowed network and set the
   repo variable `RUNNER` to its label (`gh variable set RUNNER -R $R --body <label>`). Every
   workflow uses `runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}`. Only do this on a private repo,
-  because a self-hosted runner on a public repo can run code from fork PRs.
+  because a self-hosted runner on a public repo can run code from fork PRs. When `RUNNER` is set,
+  the workflows skip `actions/setup-python`, because its prebuilt macOS Pythons only install under
+  `/Users/runner`. Put a Python 3.12 environment first on the runner's PATH instead, for example
+  `uv venv --python 3.12 --seed py312` in the runner folder, then prepend `py312/bin` to its `.path` file.
 - **Deployment job link.** The bundle can't set a model's deployment job, so each deploy
   workflow runs `deployment.py --step link` afterwards.
 - **Approval** is a job task named `Approval_Check` that fails until the version is approved;
